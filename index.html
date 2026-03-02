@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>德州扑克 - 登录</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: radial-gradient(circle at center, #1a2a2a 0%, #000 100%);
+            color: #ddd;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            /* Prevent scrolling if form gets too tall */
+        }
+
+        .container {
+            background: linear-gradient(145deg, #222, #111);
+            padding: 40px;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8), inset 0 0 0 1px #444;
+            width: 350px;
+            max-height: 90vh;
+            /* Don't overflow screen */
+            overflow-y: auto;
+            text-align: center;
+        }
+
+        h1 {
+            color: #ffd700;
+            margin-bottom: 30px;
+            font-size: 24px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+        }
+
+        .input-group {
+            margin-bottom: 20px;
+            text-align: left;
+        }
+
+        .input-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 14px;
+            color: #aaa;
+        }
+
+        .input-group input {
+            width: 100%;
+            padding: 12px;
+            background: #000;
+            border: 1px solid #444;
+            border-radius: 6px;
+            color: #fff;
+            font-size: 16px;
+            box-sizing: border-box;
+            transition: border-color 0.3s;
+        }
+
+        .input-group input:focus {
+            outline: none;
+            border-color: #ffd700;
+        }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            background: #ffd700;
+            color: #000;
+            border: none;
+            border-radius: 6px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: background 0.3s, transform 0.1s;
+            margin-top: 10px;
+        }
+
+        button:hover {
+            background: #ffea00;
+        }
+
+        button:active {
+            transform: scale(0.98);
+        }
+
+        .toggle-text {
+            margin-top: 20px;
+            font-size: 14px;
+            color: #888;
+        }
+
+        .toggle-text a {
+            color: #ffd700;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        .toggle-text a:hover {
+            text-decoration: underline;
+        }
+
+        .error {
+            color: #e74c3c;
+            margin-bottom: 15px;
+            font-size: 14px;
+            min-height: 20px;
+        }
+
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container hidden" id="login-form">
+        <h1>登录游戏</h1>
+        <div class="error" id="login-error"></div>
+        <div class="input-group">
+            <label>用户名 或 邮箱</label>
+            <input type="text" id="login-id" placeholder="请输入用户名或邮箱">
+        </div>
+        <div class="input-group">
+            <label>密码</label>
+            <input type="password" id="login-password" placeholder="请输入密码">
+        </div>
+        <button onclick="login()">进入游戏</button>
+        <div class="toggle-text">
+            <span>还没有账号？ <a onclick="toggleForm('register')">去注册</a></span>
+            <br><br>
+            <span>只想体验一下？ <a onclick="toggleForm('guest')">访客模式</a></span>
+        </div>
+    </div>
+
+    <div class="container hidden" id="register-form">
+        <h1>注册账号</h1>
+        <div class="error" id="register-error"></div>
+        <div class="input-group">
+            <label>用户名</label>
+            <input type="text" id="reg-username" placeholder="请输入您的用户名">
+        </div>
+        <div class="input-group">
+            <label>邮箱</label>
+            <input type="email" id="reg-email" placeholder="请输入您的邮箱地址">
+        </div>
+        <div class="input-group">
+            <label>密码</label>
+            <input type="password" id="reg-password" placeholder="请输入登录密码">
+        </div>
+        <button onclick="register()">创建账号</button>
+        <div class="toggle-text">
+            <span>已经拥有账号？ <a onclick="toggleForm('login')">去登录</a></span>
+            <br><br>
+            <span>只想体验一下？ <a onclick="toggleForm('guest')">访客模式</a></span>
+        </div>
+    </div>
+
+    <div class="container" id="guest-form">
+        <h1>访客登录</h1>
+        <div class="error" id="guest-error"></div>
+        <div class="input-group">
+            <label>访客昵称</label>
+            <input type="text" id="guest-nickname" placeholder="请输入昵称">
+        </div>
+        <button onclick="guestLogin()" style="background: #2ecc71; color: white;">以访客身份进入</button>
+        <div class="toggle-text">
+            <span>拥有账号？ <a onclick="toggleForm('login')">去登录</a></span>
+            <br><br>
+            <span>想保存数据？ <a onclick="toggleForm('register')">去注册</a></span>
+        </div>
+        <div class="toggle-text" style="margin-top: 30px; font-size: 11px; opacity: 0.5;">
+            Version: 2.0.1 - Build: 20260301-2015
+        </div>
+    </div>
+
+    <script>
+        // Redirect if already logged in
+        if (sessionStorage.getItem('token')) {
+            window.location.href = '/poker-m-client.html?room=101';
+        }
+
+        function toggleForm(type) {
+            document.getElementById('login-form').classList.add('hidden');
+            document.getElementById('register-form').classList.add('hidden');
+            document.getElementById('guest-form').classList.add('hidden');
+
+            document.getElementById('login-error').innerText = '';
+            document.getElementById('register-error').innerText = '';
+            document.getElementById('guest-error').innerText = '';
+
+            if (type === 'register') {
+                document.getElementById('register-form').classList.remove('hidden');
+            } else if (type === 'guest') {
+                document.getElementById('guest-form').classList.remove('hidden');
+            } else {
+                document.getElementById('login-form').classList.remove('hidden');
+            }
+        }
+
+        async function login() {
+            const identifier = document.getElementById('login-id').value;
+            const password = document.getElementById('login-password').value;
+            const errorEl = document.getElementById('login-error');
+
+            if (!identifier || !password) {
+                errorEl.innerText = '请填写所有字段。';
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ identifier, password })
+                });
+                const data = await res.json();
+
+                if (res.ok) {
+                    sessionStorage.setItem('token', data.token);
+                    sessionStorage.setItem('user', JSON.stringify(data.user));
+                    if (data.autoRoom) {
+                        window.location.href = `/poker-m-client.html?room=${data.autoRoom}`;
+                    } else {
+                        window.location.href = '/poker-m-client.html?room=101';
+                    }
+                } else {
+                    errorEl.innerText = data.error || '登录失败。';
+                }
+            } catch (err) {
+                errorEl.innerText = '网络连接错误。';
+            }
+        }
+
+        async function register() {
+            const username = document.getElementById('reg-username').value;
+            const email = document.getElementById('reg-email').value;
+            const password = document.getElementById('reg-password').value;
+            const errorEl = document.getElementById('register-error');
+
+            if (!username || !email || !password) {
+                errorEl.innerText = '请填写所有字段。';
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, email, password })
+                });
+                const data = await res.json();
+
+                if (res.ok) {
+                    sessionStorage.setItem('token', data.token);
+                    sessionStorage.setItem('user', JSON.stringify(data.user));
+                    if (data.autoRoom) {
+                        window.location.href = `/poker-m-client.html?room=${data.autoRoom}`;
+                    } else {
+                        window.location.href = '/poker-m-client.html?room=101';
+                    }
+                } else {
+                    errorEl.innerText = data.error || '注册失败。';
+                }
+            } catch (err) {
+                errorEl.innerText = '网络连接错误。';
+            }
+        }
+
+        async function guestLogin() {
+            const nickname = document.getElementById('guest-nickname').value;
+            const errorEl = document.getElementById('guest-error');
+
+            if (!nickname) {
+                errorEl.innerText = '请输入访客昵称。';
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/guest-login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ nickname })
+                });
+                const data = await res.json();
+
+                if (res.ok) {
+                    sessionStorage.setItem('token', data.token);
+                    sessionStorage.setItem('user', JSON.stringify(data.user));
+                    if (data.autoRoom) {
+                        window.location.href = `/poker-m-client.html?room=${data.autoRoom}`;
+                    } else {
+                        window.location.href = '/poker-m-client.html?room=101';
+                    }
+                } else {
+                    errorEl.innerText = data.error || '访客登录失败。';
+                }
+            } catch (err) {
+                errorEl.innerText = '网络连接错误。';
+            }
+        }
+    </script>
+
+</body>
+
+</html>

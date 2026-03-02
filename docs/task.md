@@ -1,0 +1,57 @@
+# Poker System V2 Refactor Tasks
+
+- [x] Write Product Requirements and Technical Plan
+- [x] Documentation & Project Handover
+    - [x] Create `docs/deployment.md` with detailed GCP steps
+    - [x] Restore "Ultimate GCP Detailed Guide (CN)" to `docs/GCP_Setup_Detailed_Guide_CN.md`
+    - [x] Synchronize `walkthrough.md` and `implementation_plan.md` to `docs/` folder
+    - [x] Final project structure cleanup
+- [ ] Fix Deployment User Conflict
+    - [x] Update `deploy.sh` to use `songq1981` account
+    - [x] Kill unauthorized ghost processes
+    - [x] Restore HTTPS service under `songq1981` context
+- [/] Refine Player Stats Cleanup
+    - [x] Clear `r.history` entries immediately when a player leaves (reverted for new requirement)
+    - [x] Sticky Guest Names & History
+        - [x] Retain `activeGuests` and `r.history` until room is fully disbanded
+        - [x] Ensure `sq` -> `sq2` logic persists even if `sq` leaves but room remains
+        - [x] Implement cleanup of guest names only when `liveHumans.length === 0`
+        - [x] Local verification only (do not deploy to cloud)
+- [x] Unified Login/Logout Flow (Remove Lobby)
+    - [x] Update `index.html`: Redirect to room 101 after login/guest-login
+    - [x] Update `poker-m-client.html`: "Exit" now performs full logout
+    - [x] Update `poker-m-client.html`: Redirect all kicks/errors to `index.html`
+    - [x] Update `server.js`: Ensure `autoRoom` is returned consistently
+    - [x] Local verification only (do not deploy to cloud)
+- [x] Dynamic Room Creation & API Testing
+    - [x] Update `server.js` auto-join logic to dynamically create 104, 105... when full
+    - [x] Write `test_load_guests.js` script to concurrently login 30 guests and verify room allocation
+    - [x] Run test locally to ensure 101, 102, 103, 104 are instantiated correctly
+- [x] Implement Guest Login Feature
+  - [x] Add guest login API (`/api/guest-login`) and memory state.
+  - [x] Handle guest nickname collisions (e.g. 访客2).
+  - [x] Update `index.html` UI for guest login.
+- [x] Implement Default Rooms (101, 102, 103)
+  - [x] Create rooms 101, 102, 103 with 10/20 blinds, max 9 limits.
+  - [x] Remove beginner/intermediate/advanced logic.
+- [x] Implement Auto-Join Room Logic
+  - [x] Auto-route users to 101 -> 102 -> 103 on login.
+  - [x] Implement bot-kicking logic: if room is full but real users < 9, kick a bot (force fold if in-game).
+  - [x] Handle all-rooms-full scenario (stay in lobby).
+- [x] Implement Voice Chat UI Updates
+  - [x] Auto-enable audio stream (`getUserMedia(audio: true)`) on room enter.
+  - [x] Move mute/unmute icon to bottom control area, resembling online meetings.
+- [x] Update Room Permissions & Auto-Flow
+  - [x] Allow ANY real user to click "Start Game" and "Invite Bot".
+  - [x] Implement 10-second auto-start for next hand.
+  - [x] Remove manual "Next Hand" and "Stop Game" buttons.
+  - [x] Implement auto-end when 0 real users remain.
+- [x] Leaderboard & Profit Updates
+  - [x] Ensure guest chips aren't written to DB on disconnect.
+  - [x] Verify global leaderboard only shows registered users.
+- [x] AFK Profit Calculation Bug Fix
+  - [x] Fix `checkWinByFold` in `engine.js` to guard against double-awarding pots when players are kicked.
+- [x] AFK Auto-Rejoin Bug Fix
+  - [x] Clear `sessionStorage` in `poker-m-client.html` on `kickedAFK` and `gameStopped` events to prevent `index.html` from auto-redirecting back to the room.
+- [x] Engine Auto-Start Ghost State Fix
+  - [x] Ensure `server.js` synchronizes the `isWaiting = true` engine fallback state when `startNextHand` fails to initialize a hand due to insufficient players.

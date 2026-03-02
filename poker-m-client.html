@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>多人德州扑克</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        :root {
+            --felt-color: #35654d;
+            --card-width: 50px;
+            --card-height: 70px;
+            --design-width: 1150px;
+            --design-height: 640px;
+        }
+
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #000;
+            overflow: hidden;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            color: white;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #game-viewport {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: var(--design-width);
+            height: var(--design-height);
+            transform-origin: center center;
+            background: #1a1a1a;
+            box-shadow: 0 0 100px black;
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #game-left-col {
+            width: 820px;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #right-panels {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-right: 20px;
+        }
+
+        .panel {
+            width: 280px;
+            background: #222;
+            border: 2px solid #444;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.5);
+        }
+
+        #log-modal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 450px;
+            height: 350px;
+            background: #222;
+            border: 2px solid #555;
+            border-radius: 12px;
+            z-index: 2000;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.8);
+        }
+
+        #profit-panel {
+            height: 220px;
+        }
+
+        .panel-header {
+            background: #333;
+            padding: 10px;
+            font-weight: bold;
+            text-align: center;
+            border-bottom: 1px solid #555;
+            border-radius: 10px 10px 0 0;
+            color: #ffd700;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .panel-content {
+            flex: 1;
+            padding: 10px;
+            overflow-y: auto;
+            text-align: left;
+        }
+
+        #log-content {
+            font-family: monospace;
+            font-size: 0.9rem;
+            color: #ccc;
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px;
+        }
+
+        .profit-item {
+            display: flex;
+            justify-content: space-between;
+            border-bottom: 1px solid #333;
+            padding: 5px 0;
+        }
+
+        .profit-pos {
+            color: #2ecc71;
+            font-weight: bold;
+        }
+
+        .profit-neg {
+            color: #e74c3c;
+            font-weight: bold;
+        }
+
+        #poker-table {
+            position: relative;
+            width: 800px;
+            height: 460px;
+            background-color: var(--felt-color);
+            border: 15px solid #5c4033;
+            border-radius: 200px;
+            box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.8);
+            margin-bottom: 10px;
+        }
+
+        #community-area {
+            position: absolute;
+            top: 54%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            width: 450px;
+        }
+
+        #community-cards {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            min-height: var(--card-height);
+            margin-bottom: 8px;
+        }
+
+        #pot-display {
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px 20px;
+            border-radius: 20px;
+            color: #ffd700;
+            font-size: 1.3rem;
+            border: 1px solid #ffd700;
+            display: inline-block;
+        }
+
+        #game-message {
+            color: #fff;
+            font-weight: bold;
+            margin-top: 10px;
+            font-size: 1.2rem;
+            min-height: 1.5em;
+            text-shadow: 1px 1px 2px black;
+        }
+
+        .player-seat {
+            position: absolute;
+            width: 110px;
+            text-align: center;
+            transition: all 0.5s ease;
+        }
+
+        .seat-inner {
+            background: rgba(30, 30, 30, 0.9);
+            border-radius: 8px;
+            padding: 5px;
+            border: 2px solid #444;
+            position: relative;
+        }
+
+        .player-seat.active-turn .seat-inner {
+            border-color: #ffd700;
+            box-shadow: 0 0 20px #ffd700;
+            background: #444;
+        }
+
+        .player-seat.folded {
+            opacity: 0.4;
+            filter: grayscale(100%);
+        }
+
+        .active-turn::after {
+            content: attr(data-timer);
+            position: absolute;
+            top: -45px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #e74c3c;
+            color: white;
+            font-size: 0.85rem;
+            font-weight: bold;
+            padding: 2px 8px;
+            border-radius: 12px;
+            z-index: 100;
+            white-space: nowrap;
+        }
+
+        .player-name {
+            font-weight: bold;
+            font-size: 0.85rem;
+            color: #ddd;
+        }
+
+        .player-stack {
+            font-size: 0.9rem;
+            color: #ffd700;
+            font-weight: bold;
+        }
+
+        .card {
+            width: var(--card-width);
+            height: var(--card-height);
+            background: white;
+            border-radius: 4px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 1rem;
+            box-shadow: 1px 1px 3px black;
+            color: black;
+        }
+
+        .card.red {
+            color: #d00;
+        }
+
+        .card-back {
+            background: repeating-linear-gradient(45deg, #2b3a82, #2b3a82 5px, #1a2555 5px, #1a2555 10px);
+            border: 2px solid #ccc;
+        }
+
+        .player-cards {
+            display: flex;
+            justify-content: center;
+            gap: 4px;
+            margin-top: 4px;
+        }
+
+        .round-bet-bubble {
+            position: absolute;
+            top: -25px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #222;
+            border: 1px solid #ffd700;
+            border-radius: 12px;
+            padding: 3px 8px;
+            font-size: 0.8rem;
+            z-index: 10;
+            box-shadow: 0 2px 5px black;
+        }
+
+        .indicator-btn {
+            position: absolute;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            font-size: 11px;
+            font-weight: bold;
+            line-height: 22px;
+            border: 1px solid black;
+            z-index: 5;
+        }
+
+        .btn-dealer {
+            background: white;
+            color: black;
+            bottom: -8px;
+            right: -8px;
+        }
+
+        .btn-sb {
+            background: #ffd700;
+            color: black;
+            bottom: -8px;
+            right: -8px;
+        }
+
+        .btn-bb {
+            background: #ff8c00;
+            color: white;
+            bottom: -8px;
+            right: -8px;
+        }
+
+        #controls-area {
+            width: 100%;
+            height: 80px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        #player-actions {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        button.action-btn {
+            padding: 12px 20px;
+            font-size: 1rem;
+            font-weight: bold;
+            cursor: pointer;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            text-transform: uppercase;
+            box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4);
+        }
+
+        button.action-btn:active {
+            transform: translateY(2px);
+            box-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
+        }
+
+        .btn-fold {
+            background: #c0392b;
+        }
+
+        .btn-check {
+            background: #27ae60;
+        }
+
+        .btn-call {
+            background: #2980b9;
+        }
+
+        .btn-raise {
+            background: #f39c12;
+            color: #000;
+        }
+
+        .btn-allin {
+            background: #8e44ad;
+        }
+
+        .btn-timebank {
+            background-color: #8e44ad;
+            border-bottom: 4px solid #732d91;
+            color: #fff;
+        }
+
+        .btn-timebank:active,
+        .btn-timebank.active {
+            background-color: #9b59b6;
+            border-bottom: 0px solid #732d91;
+            transform: translateY(4px);
+        }
+
+        .raise-container {
+            display: flex;
+            align-items: center;
+            background: #333;
+            padding: 5px 15px;
+            border-radius: 8px;
+            border: 1px solid #555;
+            gap: 10px;
+        }
+
+        #game-header-left {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 5px 15px;
+            border-radius: 30px;
+            border: 1px solid #444;
+            z-index: 1000;
+        }
+
+        #game-header-right {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 5px 15px;
+            border-radius: 30px;
+            border: 1px solid #444;
+            z-index: 1000;
+        }
+
+        #user-info {
+            font-weight: bold;
+            color: #ffd700;
+        }
+
+        .btn-header {
+            padding: 5px 12px;
+            font-size: 0.8rem;
+            border-radius: 15px;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .btn-exit {
+            background: #e74c3c;
+            color: white;
+        }
+
+        .btn-mic {
+            background: #555;
+            color: white;
+        }
+
+        .btn-mic.active {
+            background: #2ecc71;
+        }
+
+        #game-ticker {
+            position: absolute;
+            top: 70px;
+            right: 10px;
+            width: 320px;
+            background: rgba(0, 0, 0, 0.7);
+            border: 1px solid #555;
+            border-radius: 12px;
+            padding: 6px 12px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            z-index: 1000;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.5);
+        }
+
+        #ticker-text {
+            flex: 1;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            font-size: 0.85rem;
+            color: #ddd;
+        }
+
+        .btn-ticker {
+            background: #444;
+            color: #ffd700;
+            border: none;
+            padding: 4px 8px;
+            border-radius: 12px;
+            font-size: 0.75rem;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        #admin-controls {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 1000;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px;
+            border-radius: 12px;
+            border: 1px solid #444;
+        }
+
+        .btn-bot {
+            background: #8e44ad;
+        }
+
+        .bot-tag {
+            background: #8e44ad;
+            color: white;
+            font-size: 0.65rem;
+            padding: 1px 4px;
+            border-radius: 4px;
+            margin-left: 5px;
+            vertical-align: middle;
+        }
+
+        .btn-remove-bot {
+            position: absolute;
+            top: -10px;
+            right: -10px;
+            width: 20px;
+            height: 20px;
+            background: #c0392b;
+            color: white;
+            border-radius: 50%;
+            font-size: 12px;
+            border: 1px solid #fff;
+            cursor: pointer;
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .btn-admin {
+            padding: 8px 15px;
+            font-size: 0.85rem;
+            border-radius: 20px;
+            min-width: 120px;
+            border: none;
+            font-weight: bold;
+            cursor: pointer;
+            color: white;
+        }
+
+        .btn-start {
+            background: #27ae60;
+        }
+
+        .btn-stop {
+            background: #c0392b;
+        }
+
+        #custom-alert-modal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 350px;
+            background: #252528;
+            border: 2px solid #555;
+            border-radius: 12px;
+            z-index: 3000;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.9);
+            text-align: center;
+        }
+
+        #custom-alert-text {
+            padding: 30px 20px;
+            font-size: 1rem;
+            color: #ecf0f1;
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+
+        #custom-alert-btn {
+            background: #2980b9;
+            color: white;
+            border: none;
+            padding: 12px;
+            font-size: 1rem;
+            font-weight: bold;
+            border-radius: 0 0 10px 10px;
+            cursor: pointer;
+            width: 100%;
+            border-top: 1px solid #444;
+        }
+
+        #custom-alert-btn:active {
+            background: #1f618d;
+        }
+
+        .showdown-player {
+            background: rgba(41, 128, 185, 0.15);
+            border-radius: 8px;
+            padding: 5px;
+            border: 2px solid #444;
+            position: relative;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="game-viewport">
+        <div id="game-header-left">
+            <span id="room-name" style="color:#2ecc71; font-weight:bold; text-transform:uppercase;">房间: ?</span>
+        </div>
+        <div id="game-header-right">
+            <span id="user-info">Username</span>
+            <button id="btn-claim-chips" class="btn-header btn-exit hidden"
+                style="background:#f39c12; margin-right:5px; border-color:#d68910;" onclick="claimChipsInGame()">+
+                领筹码</button>
+            <button class="btn-header btn-exit" onclick="logout()">退出登录</button>
+        </div>
+
+        <div id="admin-controls" class="hidden">
+            <button class="btn-admin btn-start" id="admin-start-btn" onclick="adminAction('start')">开始游戏</button>
+            <button class="btn-admin btn-bot" id="admin-bot-btn" onclick="adminAction('inviteBot')">邀请机器人</button>
+            <button class="btn-admin btn-bot" id="mic-btn" onclick="toggleMic()"
+                style="background:#e74c3c; border-color:#c0392b;">关闭语音</button>
+        </div>
+
+        <div id="game-left-col">
+            <div id="poker-table">
+                <div id="community-area">
+                    <div id="pot-display">底池: $0</div>
+                    <div id="community-cards"></div>
+                    <div id="game-message">连接入房间中...</div>
+                    <div id="next-hand-countdown" class="hidden"
+                        style="color:#ffd700; font-size: 1.2rem; font-weight: bold; margin-top: 5px; text-shadow: 0 1px 3px rgba(0,0,0,0.8);">
+                    </div>
+                </div>
+                <div id="seats-container"></div>
+            </div>
+            <div id="controls-area">
+                <div id="player-actions" class="hidden">
+                    <button class="action-btn btn-timebank" onclick="requestTimeBank()">思考时间</button>
+                    <button class="action-btn btn-fold" onclick="sendAction('fold')">Fold</button>
+                    <button class="action-btn btn-check" id="btn-check" onclick="sendAction('check')">Check</button>
+                    <button class="action-btn btn-call hidden" id="btn-call" onclick="sendAction('call')">Call</button>
+                    <div class="raise-container" id="raise-ui">
+                        <div id="raise-btns" style="display: flex; gap: 5px;"></div>
+                    </div>
+                    <button class="action-btn btn-allin" onclick="sendAction('allin')">All-In</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="right-panels">
+            <div class="panel" id="profit-panel">
+                <div class="panel-header">房间盈利榜</div>
+                <div class="panel-content" id="profit-content"></div>
+            </div>
+        </div>
+
+        <div id="game-ticker">
+            <div id="ticker-text">欢迎来到游戏！</div>
+            <button class="btn-ticker" onclick="toggleLogModal()">完整日志</button>
+        </div>
+
+        <div id="log-modal" class="hidden">
+            <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
+                <span>完整游戏日志</span>
+                <span style="cursor:pointer; color:#e74c3c; font-size:1.2rem; margin-right:5px;"
+                    onclick="toggleLogModal()">✖</span>
+            </div>
+            <div id="log-content"></div>
+        </div>
+
+        <div id="custom-alert-modal" class="hidden">
+            <div class="panel-header" style="color: #e74c3c;">游戏提示</div>
+            <div id="custom-alert-text"></div>
+            <button id="custom-alert-btn" onclick="closeCustomAlert()">确认</button>
+        </div>
+    </div>
+
+    <div id="audio-container" style="display:none;"></div>
+
+    <script>
+        // Scaling
+        function scaleGame() {
+            const viewport = document.getElementById('game-viewport');
+            const winW = window.innerWidth; const winH = window.innerHeight;
+            let scale, rotate;
+            if (winW > winH) { scale = Math.min(winW / 1150, winH / 640); rotate = 0; }
+            else { scale = Math.min(winH / 1150, winW / 640); rotate = 90; }
+            viewport.style.transform = `translate(-50%, -50%) rotate(${rotate}deg) scale(${scale})`;
+        }
+        window.addEventListener('resize', scaleGame); window.addEventListener('load', scaleGame);
+
+        function toggleLogModal() { document.getElementById('log-modal').classList.toggle('hidden'); }
+
+        // State Init
+        const token = sessionStorage.getItem('token');
+        const user = JSON.parse(sessionStorage.getItem('user') || '{}');
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomId = urlParams.get('room') || 'beginner';
+
+        if (!token) window.location.href = '/index.html';
+
+        const roomNameMap = {
+            'beginner': '初级场',
+            'intermediate': '中级场',
+            'advanced': '高级场'
+        };
+
+        document.getElementById('room-name').innerText = `房间: ${roomNameMap[roomId] || roomId}`;
+        document.getElementById('user-info').innerText = user.username || "Guest";
+
+        let customAlertCallback = null;
+        function showCustomAlert(msg, callback = null) {
+            document.getElementById('custom-alert-text').innerText = msg;
+            document.getElementById('custom-alert-modal').classList.remove('hidden');
+            customAlertCallback = callback;
+        }
+
+        function closeCustomAlert() {
+            document.getElementById('custom-alert-modal').classList.add('hidden');
+            if (customAlertCallback) {
+                customAlertCallback();
+                customAlertCallback = null;
+            }
+        }
+
+        const socket = io();
+        let myId = user.id;
+        let myCards = [];
+        let gameState = null;
+
+        window.addEventListener('load', () => {
+            createSeats(8);
+            scaleGame();
+            // Auto start mic
+            setTimeout(() => {
+                if (!localStream) toggleMic();
+            }, 1000);
+        });
+
+        socket.on('connect', () => {
+            socket.emit('joinRoom', { token, roomId });
+        });
+
+        socket.on('gameError', (msg) => {
+            showCustomAlert(msg);
+        });
+
+        socket.on('error', (msg) => {
+            showCustomAlert(msg, () => {
+                sessionStorage.clear();
+                window.location.href = '/index.html';
+            });
+        });
+        socket.on('loggedOut', () => { sessionStorage.clear(); window.location.href = '/index.html'; });
+        socket.on('gameStopped', () => {
+            showCustomAlert('房主已结束当前游戏，房间即刻解散，正在返回首页...', () => {
+                sessionStorage.clear();
+                window.location.href = '/index.html';
+            });
+        });
+        socket.on('kickedAFK', () => {
+            showCustomAlert('您因连续超时未行动，已被系统移出房间。', () => {
+                sessionStorage.clear();
+                window.location.href = '/index.html';
+            });
+        });
+
+        function logout() {
+            socket.emit('leaveRoom');
+            sessionStorage.clear();
+            window.location.href = '/index.html';
+        }
+        function claimChipsInGame() { socket.emit('claimChips'); }
+
+        window.addEventListener('beforeunload', () => {
+            socket.emit('leaveRoom');
+            socket.disconnect();
+        });
+
+        socket.on('gameUpdate', (state) => {
+            gameState = state;
+            if (state.roomName || state.roomId) {
+                const rn = document.getElementById('room-name');
+                if (rn) rn.innerText = `房间: ${state.roomName || state.roomId}`.toUpperCase();
+            }
+            renderGame(state);
+            renderProfits(state.history || state.players);
+        });
+
+        socket.on('privateCards', (cards) => {
+            myCards = cards;
+            if (gameState) renderGame(gameState);
+        });
+
+        socket.on('showdown', ({ winners, allHands }) => {
+            // allHands comes as array of {id, hand}
+            let revealedHands = {};
+            allHands.forEach(o => revealedHands[o.id] = o.hand);
+            gameState.revealedHands = revealedHands; // attach to state and re-render
+            renderGame(gameState);
+        });
+
+        socket.on('log', (msg) => {
+            document.getElementById('ticker-text').innerText = msg;
+            const box = document.getElementById('log-content');
+            box.innerHTML += `<div><span style="opacity:0.5; font-size:0.8em">[${new Date().toLocaleTimeString()}]</span> ${msg}</div>`;
+            box.scrollTop = box.scrollHeight;
+        });
+
+        function adminAction(action) { socket.emit('adminAction', action); }
+        function sendAction(type, amount = 0) { socket.emit('playerAction', { type, amount }); }
+
+        function requestTimeBank() { socket.emit('requestTimeBank'); }
+
+        // Client-side timer animation
+        setInterval(() => {
+            document.querySelectorAll('.active-turn').forEach(seat => {
+                let timerStr = seat.getAttribute('data-timer');
+                if (timerStr) {
+                    let s = parseInt(timerStr.replace('s', ''));
+                    if (s > 0) seat.setAttribute('data-timer', (s - 1) + 's');
+                }
+            });
+
+            const countdownEl = document.getElementById('next-hand-countdown');
+            if (countdownEl && countdownEl.hasAttribute('data-countdown')) {
+                let sec = parseInt(countdownEl.getAttribute('data-countdown'));
+                if (sec > 0) {
+                    sec--;
+                    countdownEl.setAttribute('data-countdown', sec);
+                    countdownEl.innerText = `${sec} 秒后自动开始下一局...`;
+                } else {
+                    countdownEl.classList.add('hidden');
+                    countdownEl.removeAttribute('data-countdown');
+                }
+            }
+        }, 1000);
+
+        function renderGame(state) {
+            document.getElementById('pot-display').innerText = `底池: $${state.pot}`;
+            const msgEl = document.getElementById('game-message');
+
+            const meInList = state.players.find(p => p.id === myId);
+            const myServerIndex = meInList ? meInList.id : 0;
+            const isAdmin = (state.adminId === socket.id);
+
+            // Admin panel
+            const adminPanel = document.getElementById('admin-controls');
+            const amIActiveHuman = meInList && !meInList.isBot && !meInList.disconnected;
+            if (amIActiveHuman && state.roomName !== '大厅') {
+                adminPanel.classList.remove('hidden');
+                document.getElementById('admin-start-btn').classList.toggle('hidden', state.gameStarted && state.stage !== 'waiting' && state.stage !== 'showdown');
+            } else {
+                adminPanel.classList.add('hidden');
+            }
+
+            // In-game Claim Chips Logic
+            const claimBtn = document.getElementById('btn-claim-chips');
+            if (meInList && meInList.chips < 10000 && (!state.gameStarted || state.stage === 'waiting' || state.stage === 'showdown' || meInList.isWaiting)) {
+                claimBtn.classList.remove('hidden');
+            } else {
+                claimBtn.classList.add('hidden');
+            }
+
+            if (meInList && meInList.isWaiting) msgEl.innerText = "等待下一局...";
+            else if (!state.gameStarted) msgEl.innerText = "等待房主开始游戏...";
+            else if (state.stage !== 'showdown' && state.stage !== 'waiting') {
+                const stages = { 'preflop': '翻牌前', 'flop': '翻牌圈', 'turn': '转牌圈', 'river': '河牌圈' };
+                msgEl.innerText = stages[state.stage] || state.stage;
+            }
+            else if (state.stage === 'waiting') msgEl.innerText = state.players.length < 2 ? "等待玩家加入..." : "即将开始...";
+            else if (state.stage === 'showdown') {
+                msgEl.innerText = state.message || "摊牌比牌";
+            }
+
+            const countdownEl = document.getElementById('next-hand-countdown');
+            if (state.stage === 'showdown' && state.nextHandTimeRemaining > 0) {
+                countdownEl.classList.remove('hidden');
+                countdownEl.innerText = `${state.nextHandTimeRemaining} 秒后自动开始下一局...`;
+                countdownEl.setAttribute('data-countdown', state.nextHandTimeRemaining);
+            } else {
+                countdownEl.classList.add('hidden');
+                countdownEl.removeAttribute('data-countdown');
+            }
+
+            const cd = document.getElementById('community-cards'); cd.innerHTML = '';
+            state.comm.forEach(c => {
+                const color = (c.s === 1 || c.s === 3) ? 'red' : 'black';
+                cd.innerHTML += `<div class="card ${color}"><div>${c.rank}</div><div style="font-size:1.2rem">${c.suit}</div></div>`;
+            });
+
+            const numPlayers = state.players.length;
+            updateSeatPositions(numPlayers);
+
+            state.players.forEach(p => {
+                // Keep me at bottom center (index 0)
+                const visualIndex = (state.players.findIndex(x => x.id === p.id) - state.players.findIndex(x => x.id === myServerIndex) + numPlayers) % numPlayers;
+                const seat = document.getElementById('seat-' + visualIndex);
+                if (!seat) return;
+                seat.classList.remove('hidden');
+
+                if (p.id === state.turn && state.stage !== 'showdown' && state.stage !== 'waiting') {
+                    seat.classList.add('active-turn');
+                    seat.setAttribute('data-timer', state.timeRemaining + 's');
+                } else {
+                    seat.classList.remove('active-turn');
+                    seat.removeAttribute('data-timer');
+                }
+
+                seat.classList.toggle('folded', !!p.folded);
+                seat.querySelector('.player-name').innerHTML = p.name + (p.isBot ? '<span class="bot-tag">BOT</span>' : '');
+                seat.querySelector('.player-stack').innerText = `$${p.chips}`;
+                seat.querySelector('.round-bet-bubble').innerText = `$${p.roundBet}`;
+                seat.querySelector('.round-bet-bubble').classList.toggle('hidden', p.roundBet <= 0);
+
+                // Admin remove bot button
+                let removeBotBtn = seat.querySelector('.btn-remove-bot');
+                if (amIActiveHuman && p.isBot) {
+                    if (!removeBotBtn) {
+                        removeBotBtn = document.createElement('div');
+                        removeBotBtn.className = 'btn-remove-bot';
+                        removeBotBtn.innerHTML = '×';
+                        seat.appendChild(removeBotBtn);
+                    }
+                    // Always refresh the click handler, because 'seat' DOM elements are recycled 
+                    // and could hold a different p.id if the array shifts.
+                    removeBotBtn.onclick = () => socket.emit('removeBot', p.id);
+                } else if (removeBotBtn) {
+                    removeBotBtn.remove();
+                }
+
+                document.getElementById('status-' + visualIndex).innerText = p.status ? p.status : (state.gameStarted ? "" : "准备中");
+
+                document.getElementById('d-' + visualIndex).classList.toggle('hidden', !p.isDealer);
+                document.getElementById('sb-' + visualIndex).classList.toggle('hidden', !p.isSB);
+                document.getElementById('bb-' + visualIndex).classList.toggle('hidden', !p.isBB);
+
+                const cardsEl = document.getElementById('cards-' + visualIndex);
+                cardsEl.innerHTML = '';
+                if (!p.folded && !p.isWaiting && state.stage !== 'waiting') {
+                    if (p.id === myId && myCards.length === 2) {
+                        myCards.forEach(c => {
+                            const color = (c.s === 1 || c.s === 3) ? 'red' : 'black';
+                            cardsEl.innerHTML += `<div class="card ${color}"><div>${c.rank}</div><div style="font-size:1.2rem">${c.suit}</div></div>`;
+                        });
+                    } else if (state.stage === 'showdown' && p.hand && p.hand.length === 2 && p.hand[0]) {
+                        p.hand.forEach(c => {
+                            const color = (c.s === 1 || c.s === 3) ? 'red' : 'black';
+                            cardsEl.innerHTML += `<div class="card ${color}"><div>${c.rank}</div><div style="font-size:1.2rem">${c.suit}</div></div>`;
+                        });
+                    } else if (!p.isWaiting && state.gameStarted && state.stage !== 'showdown') {
+                        cardsEl.innerHTML = `<div class="card card-back"></div><div class="card card-back"></div>`;
+                    }
+                }
+            });
+
+            // Action UI
+            const ctrl = document.getElementById('player-actions');
+            if (navigator.mediaDevices === undefined || typeof navigator.mediaDevices.getUserMedia === 'undefined') {
+                document.getElementById('mic-btn').classList.add('hidden');
+            }
+            if (state.turn === myServerIndex && state.gameStarted && state.stage !== 'showdown' && state.stage !== 'waiting') {
+                ctrl.classList.remove('hidden');
+                const call = state.maxBet - meInList.roundBet;
+                const canAffordCall = meInList.chips > call;
+
+                document.getElementById('btn-check').classList.toggle('hidden', call > 0);
+                document.getElementById('btn-call').classList.toggle('hidden', call === 0 || !canAffordCall);
+
+                if (call > 0 && canAffordCall) {
+                    document.getElementById('btn-call').innerText = `Call $${call}`;
+                }
+
+                const base = state.maxBet || 20; // fallback but usually server provides maxStake
+                const maxT = meInList.chips + meInList.roundBet;
+
+                // User Request: Cap raise shortcuts at player's own stack
+                // Note: Removing the 'maxOpponentCanCall' cap because it hides legitimate isolation raises and overbets in multi-way pots.
+                // Standard poker allows you to bet your full stack even if opponents have less (creating an all-in situation for them).
+                const effectiveMax = maxT;
+
+                const rUI = document.getElementById('raise-ui');
+                const btnsContainer = document.getElementById('raise-btns');
+                btnsContainer.innerHTML = ''; // reset old buttons
+
+                if (maxT > state.maxBet) {
+                    rUI.classList.remove('hidden');
+
+                    const bbSize = state.bigBlind || 20;
+
+                    let amounts = [];
+                    // Minimum raise size is to exactly double the last raise incrementally
+                    let lastRaiseIncrement = state.maxBet > bbSize ? state.maxBet : bbSize;
+
+                    if ((state.stage === 'preflop' && state.maxBet > bbSize) || (state.stage !== 'preflop' && state.maxBet > 0)) {
+                        amounts = [2, 3, 4, 5].map(m => state.maxBet + (lastRaiseIncrement * (m - 1))); // Example: If maxBet is 3930, 2x raise is roughly 3930 + 3930 = 7860
+                    } else if (state.stage === 'preflop') {
+                        amounts = [5, 10, 15, 20].map(m => bbSize * m);
+                    } else {
+                        const pot = state.pot || 0;
+                        amounts = [1 / 3, 1 / 2, 1, 2].map(mult => {
+                            let amt = Math.floor(pot * mult);
+                            return Math.max(bbSize, Math.round(amt / bbSize) * bbSize);
+                        });
+                    }
+
+                    // Remove duplicates and ensure amouts are strictly greater than maxBet
+                    amounts = [...new Set(amounts)].filter(amt => amt > state.maxBet);
+
+                    // Fallback to multiples if somehow empty
+                    if (amounts.length === 0) {
+                        amounts = [2, 3, 4, 5].map(m => state.maxBet * m);
+                    }
+
+                    amounts.forEach(amt => {
+                        if (amt > effectiveMax) return; // Cap at all-in stack or opponent's max call stack
+                        const btn = document.createElement('button');
+                        btn.className = 'action-btn btn-raise';
+                        btn.innerText = `$${amt}`;
+                        btn.disabled = (amt <= state.maxBet || amt > maxT);
+                        btn.style.opacity = btn.disabled ? '0.5' : '1';
+                        btn.onclick = () => sendAction('raise', amt);
+                        btnsContainer.appendChild(btn);
+                    });
+                } else { rUI.classList.add('hidden'); }
+            } else { ctrl.classList.add('hidden'); }
+        }
+
+        function renderProfits(players) {
+            const pc = document.getElementById('profit-content');
+            pc.innerHTML = '';
+            // sort by highest profit first
+            const sorted = [...players].sort((a, b) => b.profit - a.profit);
+            sorted.forEach(p => {
+                const isPos = p.profit > 0;
+                const isNeg = p.profit < 0;
+                const sign = isPos ? '+' : '';
+                const cls = isPos ? 'profit-pos' : (isNeg ? 'profit-neg' : '');
+                pc.innerHTML += `<div class="profit-item">
+                    <span>${p.name} ${p.id === myId ? '(你)' : ''}</span>
+                    <span class="${cls}">${sign}$${p.profit}</span>
+                </div>`;
+            });
+        }
+
+        function createSeats(max) {
+            const c = document.getElementById('seats-container'); c.innerHTML = '';
+            for (let i = 0; i < max; i++) {
+                const el = document.createElement('div');
+                el.id = 'seat-' + i; el.className = 'player-seat hidden';
+                el.innerHTML = `
+                <div class="round-bet-bubble hidden" id="bet-${i}"></div>
+                <div class="seat-inner">
+                    <div class="player-name" id="name-${i}">等待加入...</div>
+                    <div class="player-cards" id="cards-${i}"></div>
+                    <div class="player-stack" id="stack-${i}">$0</div>
+                    <div id="status-${i}" style="font-size:0.8rem; font-style:italic; color:#aaa;"></div>
+                </div>
+                <div class="indicator-btn btn-dealer hidden" id="d-${i}">D</div>
+                <div class="indicator-btn btn-sb hidden" id="sb-${i}">SB</div>
+                <div class="indicator-btn btn-bb hidden" id="bb-${i}">BB</div>`;
+                c.appendChild(el);
+            }
+        }
+
+        function updateSeatPositions(n) {
+            const rx = 370, ry = 180, cx = 400, cy = 230;
+            for (let i = 0; i < 8; i++) {
+                const seat = document.getElementById('seat-' + i);
+                if (!seat) continue;
+                seat.classList.add('hidden');
+                if (i < n) {
+                    const angle = Math.PI / 2 + (i * 2 * Math.PI) / n;
+                    const x = cx + rx * Math.cos(angle) - 55;
+                    const y = cy + ry * Math.sin(angle) - 30;
+                    seat.style.left = x + 'px'; seat.style.top = y + 'px';
+                }
+            }
+        }
+
+        // --- Voice Chat WebRTC System ---
+        let localStream = null;
+        let micEnabled = false;
+        let peerConnections = {};
+
+        const iceServers = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+        function toggleMic() {
+            const btn = document.getElementById('mic-btn');
+            if (!micEnabled) {
+                navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+                    localStream = stream; micEnabled = true;
+                    btn.innerText = '关闭语音';
+                    btn.style.background = '#e74c3c';
+                    btn.style.borderColor = '#c0392b';
+                    socket.emit('voice-active', true);
+                    if (gameState && gameState.players) {
+                        gameState.players.forEach(p => { if (p.socketId !== socket.id) createOffer(p.socketId); });
+                    }
+                }).catch(err => showCustomAlert('麦克风权限被拒绝，请允许浏览器使用麦克风以开启语音。'));
+            } else {
+                if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+                micEnabled = false;
+                btn.innerText = '开启语音';
+                btn.style.background = '#3498db';
+                btn.style.borderColor = '#2980b9';
+                socket.emit('voice-active', false);
+                Object.values(peerConnections).forEach(pc => pc.close());
+                peerConnections = {};
+            }
+        }
+
+        function createPeerConnection(targetSocketId) {
+            if (peerConnections[targetSocketId]) return peerConnections[targetSocketId];
+            const pc = new RTCPeerConnection(iceServers);
+            peerConnections[targetSocketId] = pc;
+            if (localStream) localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+            pc.onicecandidate = e => { if (e.candidate) socket.emit('webrtc-ice', { target: targetSocketId, candidate: e.candidate }); };
+            pc.ontrack = e => {
+                let audioEl = document.getElementById('audio-' + targetSocketId);
+                if (!audioEl) {
+                    audioEl = document.createElement('audio'); audioEl.id = 'audio-' + targetSocketId; audioEl.autoplay = true;
+                    document.getElementById('audio-container').appendChild(audioEl);
+                }
+                audioEl.srcObject = e.streams[0];
+            };
+            pc.oniceconnectionstatechange = () => {
+                if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
+                    const el = document.getElementById('audio-' + targetSocketId); if (el) el.remove();
+                    pc.close(); delete peerConnections[targetSocketId];
+                }
+            };
+            return pc;
+        }
+
+        async function createOffer(targetSocketId) {
+            const pc = createPeerConnection(targetSocketId);
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            socket.emit('webrtc-offer', { target: targetSocketId, offer });
+        }
+
+        socket.on('webrtc-offer', async (data) => {
+            const pc = createPeerConnection(data.sender);
+            await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            socket.emit('webrtc-answer', { target: data.sender, answer });
+        });
+
+        socket.on('webrtc-answer', async (data) => {
+            const pc = peerConnections[data.sender];
+            if (pc) await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+        });
+
+        socket.on('webrtc-ice', async (data) => {
+            const pc = peerConnections[data.sender];
+            if (pc && data.candidate) await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+        });
+    </script>
+</body>
+
+</html>
