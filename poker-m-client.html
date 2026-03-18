@@ -189,6 +189,43 @@
             transition: all 0.5s ease;
         }
 
+        .hand-profit-anim {
+            position: absolute;
+            bottom: 110%;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 1.2rem;
+            white-space: nowrap;
+            pointer-events: none;
+            z-index: 200;
+            text-shadow: 0px 2px 4px rgba(0, 0, 0, 0.8);
+            margin-bottom: 15px;
+            font-weight: bold;
+        }
+
+        .profit-pos-anim {
+            color: #2ecc71;
+        }
+
+        .profit-neg-anim {
+            color: #e74c3c;
+        }
+
+        .hand-text-anim {
+            position: absolute;
+            left: 105%;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 0.85rem;
+            color: #f39c12;
+            font-weight: bold;
+            white-space: nowrap;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 2px 6px;
+            border-radius: 4px;
+            z-index: 150;
+        }
+
         .seat-inner {
             background: rgba(30, 30, 30, 0.9);
             border-radius: 8px;
@@ -618,7 +655,7 @@
             <button class="btn-admin btn-start" id="admin-start-btn" onclick="adminAction('start')">开始游戏</button>
             <button class="btn-admin btn-bot" id="admin-bot-btn" onclick="adminAction('inviteBot')">邀请机器人</button>
             <button class="btn-admin btn-bot" id="mic-btn" onclick="toggleMic()"
-                style="background:#e74c3c; border-color:#c0392b;">关闭语音</button>
+                style="background:#2ecc71; border-color:#27ae60;">开启语音</button>
         </div>
 
         <div id="game-left-col">
@@ -731,10 +768,7 @@
         window.addEventListener('load', () => {
             createSeats(8);
             scaleGame();
-            // Auto start mic
-            setTimeout(() => {
-                if (!localStream) toggleMic();
-            }, 1000);
+            // User must manually start mic now
         });
 
         socket.on('connect', () => {
@@ -908,7 +942,23 @@
                 }
 
                 seat.classList.toggle('folded', !!p.folded);
+
                 seat.querySelector('.player-name').innerHTML = p.name + (p.isBot ? '<span class="bot-tag">BOT</span>' : '');
+
+                let existingHandText = seat.querySelector('.hand-text-anim');
+                if (state.stage === 'showdown' && p.handTxt) {
+                    if (!existingHandText) {
+                        const htEl = document.createElement('div');
+                        htEl.className = 'hand-text-anim';
+                        htEl.innerText = p.handTxt;
+                        seat.appendChild(htEl);
+                    } else {
+                        existingHandText.innerText = p.handTxt;
+                    }
+                } else if (existingHandText) {
+                    existingHandText.remove();
+                }
+
                 seat.querySelector('.player-stack').innerText = `$${p.chips}`;
                 seat.querySelector('.round-bet-bubble').innerText = `$${p.roundBet}`;
                 seat.querySelector('.round-bet-bubble').classList.toggle('hidden', p.roundBet <= 0);
@@ -930,6 +980,21 @@
                 }
 
                 document.getElementById('status-' + visualIndex).innerText = p.status ? p.status : (state.gameStarted ? "" : "准备中");
+
+                let existingAnim = seat.querySelector('.hand-profit-anim');
+                if (state.stage === 'showdown' && p.handProfit !== undefined && p.handProfit !== 0) {
+                    if (!existingAnim || existingAnim.getAttribute('data-val') != p.handProfit) {
+                        if (existingAnim) existingAnim.remove();
+                        const isPos = p.handProfit > 0;
+                        const animEl = document.createElement('div');
+                        animEl.className = `hand-profit-anim ${isPos ? 'profit-pos-anim' : 'profit-neg-anim'}`;
+                        animEl.innerText = (isPos ? '+' : '') + p.handProfit;
+                        animEl.setAttribute('data-val', p.handProfit);
+                        seat.appendChild(animEl);
+                    }
+                } else {
+                    if (existingAnim) existingAnim.remove();
+                }
 
                 document.getElementById('d-' + visualIndex).classList.toggle('hidden', !p.isDealer);
                 document.getElementById('sb-' + visualIndex).classList.toggle('hidden', !p.isSB);
@@ -1102,8 +1167,8 @@
                 if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
                 micEnabled = false;
                 btn.innerText = '开启语音';
-                btn.style.background = '#3498db';
-                btn.style.borderColor = '#2980b9';
+                btn.style.background = '#2ecc71';
+                btn.style.borderColor = '#27ae60';
                 socket.emit('voice-active', false);
                 Object.values(peerConnections).forEach(pc => pc.close());
                 peerConnections = {};

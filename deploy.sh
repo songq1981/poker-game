@@ -37,6 +37,7 @@ gcloud compute scp \
     db.js \
     index.html \
     poker-m-client.html \
+    lobby.html \
     package.json \
     package-lock.json \
     songq1981@$INSTANCE_NAME:$REMOTE_DIR \

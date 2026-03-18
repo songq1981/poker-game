@@ -12,7 +12,24 @@ class Deck {
     deal() { return this.cards.pop(); }
 }
 
+const fs = require("fs");
+const RLFeatureExtractor = require("./rl_features");
+
 class PokerEngine {
+    static GLOBAL_Q_TABLE = null;
+    static GLOBAL_Q_TABLE_DIRTY = false;
+
+    static loadQTable() {
+        try {
+            if (fs.existsSync("./q_table.json")) {
+                PokerEngine.GLOBAL_Q_TABLE = JSON.parse(fs.readFileSync("./q_table.json", "utf8"));
+                console.log(`[PokerEngine] RL Q-Table Loaded with ${Object.keys(PokerEngine.GLOBAL_Q_TABLE).length} states.`);
+            }
+        } catch (e) {
+            console.error("[PokerEngine] Could not load Q-Table, falling back to heuristic bots.", e);
+        }
+    }
+
     constructor(playersArr, logger, broadcastStateCallback, onKickAFK, onRebuy, onEndHand) {
         this.deck = new Deck();
         this.players = playersArr; // Reference to the room's players array
@@ -30,10 +47,16 @@ class PokerEngine {
         this.turnTimer = null;
         this.timeRemaining = 0;
         this.turnDuration = 60; // 60 seconds auto-fold
+
+        // RL Online Learning properties
+        this.rlHistory = {}; // bot.id -> [{state: '...', actionIndex: 2}]
+        this.alpha = 0.05; // lower learning rate for live games
+        this.gamma = 0.9;
     }
 
     startNextHand(sbAmt, bbAmt) {
         this.clearTurnTimer();
+        this.rlHistory = {}; // clear history for the new hand
         this.deck.reset(); this.pot = 0; this.comm = []; this.maxBet = 0;
         this.stage = 'preflop'; this.lastRaise = bbAmt; this.raisesInRound = 0;
 
@@ -42,6 +65,9 @@ class PokerEngine {
         this.players.forEach((p, i) => {
             p.hand = [];
             p.acted = false;
+            p.handProfit = undefined;
+            p.txt = undefined;
+            p.sv = undefined;
 
             // Auto-rebuy logic for bots and humans (if < 1000, add 10,000)
             if (p.chips < 1000 && !p.disconnected) {
@@ -215,9 +241,14 @@ class PokerEngine {
                 this.lastRaise = (real + p.roundBet) - this.maxBet;
                 this.maxBet = real + p.roundBet;
                 this.lastRaiser = this.turnIndex;
-                p.status = 'Raise';
-                txt = `加注到 $${this.maxBet}`;
                 this.raisesInRound++;
+                if (real === p.chips) {
+                    p.status = 'All-In';
+                    txt = `全下加注到 $${this.maxBet} (AI)`;
+                } else {
+                    p.status = 'Raise';
+                    txt = `加注到 $${this.maxBet}`;
+                }
             } else { p.status = 'All-In'; txt = `全下跟注 $${real} (AI)`; }
         }
 
@@ -235,6 +266,12 @@ class PokerEngine {
         if (unFolded.length === 1) {
             this.stage = 'showdown';
             unFolded[0].chips += this.pot;
+
+            this.players.forEach(p => {
+                let wonAmount = (p.id === unFolded[0].id) ? this.pot : 0;
+                p.handProfit = wonAmount - p.totalBet;
+            });
+
             this.message = `${unFolded[0].name} 赢得了 $${this.pot} (其他玩家全部弃牌)`;
             this.log(this.message, "win");
             this.clearTurnTimer();
@@ -517,7 +554,8 @@ class PokerEngine {
                 const wet = this.isWetBoard();
                 if (perception > 50) raiseAmt = Math.floor(this.pot * (wet ? 1.0 : 0.75));
                 else raiseAmt = Math.floor(this.pot * 0.45);
-                const totalRaise = this.maxBet + Math.max(raiseAmt, 20);
+                let totalRaise = this.maxBet + Math.max(raiseAmt, 20);
+                totalRaise = Math.min(totalRaise, p.chips + p.roundBet); // Cap to player stack
                 return { action: 'raise', amt: this.roundToSB(totalRaise) };
             }
             return { action: 'check', amt: 0 };
@@ -527,6 +565,7 @@ class PokerEngine {
             const canBluff = (perception > 40 && r > 0.8 && !isReRaise);
             if (perception > raiseThreshold || canBluff) {
                 let raiseAmt = this.maxBet + Math.floor(this.pot * 0.75);
+                raiseAmt = Math.min(raiseAmt, p.chips + p.roundBet); // Cap to player stack
                 return { action: 'raise', amt: this.roundToSB(raiseAmt) };
             }
             if (strength >= 25 || (p.style === 'Loose' && r > 0.4 && !isReRaise)) return { action: 'call', amt: 0 };
@@ -537,7 +576,43 @@ class PokerEngine {
     botTurn(p) {
         if (!p || !this.players.find(x => x.socketId === p.socketId)) return;
         try {
-            const actData = this.getBotDecision(p);
+            // First try to use the RL Strategy if Q-Table is available AND the player is tagged as an RL bot
+            let actData = null;
+            if (PokerEngine.GLOBAL_Q_TABLE && p.isRLBot) {
+                const stateStr = RLFeatureExtractor.extractState(this, p);
+                const qVals = PokerEngine.GLOBAL_Q_TABLE[stateStr];
+                if (qVals) {
+                    // Pick best action based on Q-values
+                    let maxVal = -Infinity;
+                    let bestActions = [];
+                    for (let i = 0; i < 5; i++) {
+                        if (qVals[i] > maxVal) { maxVal = qVals[i]; bestActions = [i]; }
+                        else if (qVals[i] === maxVal) { bestActions.push(i); }
+                    }
+                    const chosenIdx = bestActions[Math.floor(Math.random() * bestActions.length)];
+                    actData = RLFeatureExtractor.decodeAction(chosenIdx, this, p);
+                    
+                    // Style adjustments: Loose players might call slightly more instead of folding
+                    if (p.style === 'Loose' && actData.action === 'fold' && qVals[1] > -100 && Math.random() < 0.2) {
+                        actData = RLFeatureExtractor.decodeAction(1, this, p);
+                        // Record the modified action index for correct learning
+                        if (!this.rlHistory[p.id]) this.rlHistory[p.id] = [];
+                        this.rlHistory[p.id].push({ state: stateStr, actionIndex: 1 });
+                    } else {
+                        // Record actual taken action for learning
+                        if (!this.rlHistory[p.id]) this.rlHistory[p.id] = [];
+                        this.rlHistory[p.id].push({ state: stateStr, actionIndex: chosenIdx });
+                    }
+                    
+                    this.log(`[AI Thinking] Model matched state: ${stateStr}`, 'normal');
+                }
+            }
+            
+            // Fallback to old heuristic logic
+            if (!actData) {
+                actData = this.getBotDecision(p);
+            }
+
             const act = actData.action;
             const amt = actData.amt;
             if (act === 'raise') {
@@ -627,6 +702,7 @@ class PokerEngine {
         pots.forEach((pot, index) => {
             let bestScore = -1;
             pot.players.forEach(p => {
+                if (p.folded) return; // Do not evaluate hand for folded players
                 const handCopy = [...p.hand, ...this.comm];
                 const res = this.evalFull(handCopy);
                 p.sv = res.v; p.txt = res.t;
@@ -634,10 +710,38 @@ class PokerEngine {
             });
             let winners = pot.players.filter(p => p.sv === bestScore);
             let share = Math.floor(pot.amount / winners.length);
-            winners.forEach(w => w.chips += share);
+            winners.forEach(w => {
+                w.chips += share;
+                w._tempWonAmount = (w._tempWonAmount || 0) + share;
+            });
 
             let potName = index === 0 ? "主奖池" : `边池 ${index}`;
             tableMsg += `${potName} ($${pot.amount}): ${winners.map(w => w.name).join('&')} (${winners[0].txt})\n`;
+        });
+
+        this.players.forEach(p => {
+            let wonAmount = p._tempWonAmount || 0;
+            p.handProfit = wonAmount - p.totalBet;
+            p._tempWonAmount = 0;
+
+            // ---- ONLINE FINE TUNING (Backward Q-Learning Update) ----
+            if (PokerEngine.GLOBAL_Q_TABLE && p.isRLBot && this.rlHistory[p.id] && this.rlHistory[p.id].length > 0) {
+                const history = this.rlHistory[p.id];
+                let nextMaxQ = 0;
+                for (let i = history.length - 1; i >= 0; i--) {
+                    const step = history[i];
+                    if (!PokerEngine.GLOBAL_Q_TABLE[step.state]) PokerEngine.GLOBAL_Q_TABLE[step.state] = [0,0,0,0,0];
+                    const qVals = PokerEngine.GLOBAL_Q_TABLE[step.state];
+                    // Only terminal state gets actual profit as reward
+                    const reward = (i === history.length - 1) ? p.handProfit : 0; 
+                    const oldQ = qVals[step.actionIndex];
+                    const newQ = oldQ + this.alpha * (reward + this.gamma * nextMaxQ - oldQ);
+                    
+                    PokerEngine.GLOBAL_Q_TABLE[step.state][step.actionIndex] = newQ;
+                    nextMaxQ = Math.max(...PokerEngine.GLOBAL_Q_TABLE[step.state]);
+                }
+                PokerEngine.GLOBAL_Q_TABLE_DIRTY = true; // Mark for saving
+            }
         });
 
         this.message = tableMsg.trim();

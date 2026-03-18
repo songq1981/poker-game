@@ -21,6 +21,7 @@ db.serialize(() => {
     db.run(`ALTER TABLE users ADD COLUMN profit INTEGER DEFAULT 0`, (err) => { });
     db.run(`ALTER TABLE users ADD COLUMN total_claimed INTEGER DEFAULT 5000`, (err) => { });
     db.run(`ALTER TABLE users ADD COLUMN is_bot INTEGER DEFAULT 0`, (err) => { });
+    db.run(`ALTER TABLE users ADD COLUMN is_rl_bot INTEGER DEFAULT 0`, (err) => { });
 
     // Insert Bots
     const bots = [
@@ -111,7 +112,7 @@ const claimDBChips = (userId, claimAmount, callback) => {
 };
 
 const getBots = (callback) => {
-    db.all(`SELECT id, username, chips, total_claimed, profit FROM users WHERE is_bot = 1`, [], (err, rows) => {
+    db.all(`SELECT id, username, chips, total_claimed, profit, is_rl_bot FROM users WHERE is_bot = 1`, [], (err, rows) => {
         if (err) return callback({ error: 'Database error' });
         callback(null, rows);
     });

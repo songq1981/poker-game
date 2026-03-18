@@ -8,6 +8,7 @@ const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const { db, registerUser, verifyLogin, updateChips, getTopPlayers, claimDBChips, getBots } = require('./db');
 const PokerEngine = require('./engine');
+PokerEngine.loadQTable();
 
 const app = express();
 
@@ -63,19 +64,34 @@ getBots((err, bots) => {
     if (!err && bots) {
         BOT_POOL = bots.map((b, i) => ({
             id: b.id,
-            name: b.username,
-            style: ['Tight', 'Loose', 'Aggressive'][i % 3],
+            name: b.username.replace(/^Bot\s+/i, ''), // Strip "Bot " prefix
+            style: ['Tight', 'Loose', 'Aggressive'][i % 3], // Even for RL bots, this imparts slight tendencies
             chips: b.chips,
             total_claimed: b.total_claimed,
-            profit: b.profit
+            profit: b.profit,
+            isRLBot: !!b.is_rl_bot
         }));
-        console.log(`Loaded ${BOT_POOL.length} bots from database.`);
+        console.log(`Loaded ${BOT_POOL.length} bots from database (${BOT_POOL.filter(b => b.isRLBot).length} RL, ${BOT_POOL.filter(b => !b.isRLBot).length} Classic).`);
     }
 });
 
 // --- GUEST STATE MANAGEMENT ---
 const activeGuests = new Set();
 let guestIdCounter = Date.now(); // Simple unique ID generator for guests
+
+// --- RL ONLINE LEARNING PERSISTENCE ---
+setInterval(() => {
+    // PokerEngine class maintains this dirty flag in node module cache
+    const PokerEngine = require('./engine');
+    // We cannot easily export a let flag, so let's bind the dirty state directly to PokerEngine class statics instead.
+    if (PokerEngine.GLOBAL_Q_TABLE_DIRTY && PokerEngine.GLOBAL_Q_TABLE) {
+        fs.writeFile('./q_table.json', JSON.stringify(PokerEngine.GLOBAL_Q_TABLE, null, 2), (err) => {
+            if (err) console.error("[RL] Error saving Q-Table:", err);
+            else console.log("[RL] Q-Table online learning checkpoint saved.");
+            PokerEngine.GLOBAL_Q_TABLE_DIRTY = false;
+        });
+    }
+}, 60000); // Check every 60 seconds
 
 // --- HTTP REST APIs ---
 app.post('/api/guest-login', (req, res) => {
@@ -285,11 +301,16 @@ const broadcastState = (roomId) => {
     const historyArray = Object.values(r.history)
         .sort((a, b) => (b.profit || 0) - (a.profit || 0));
 
-    const publicPlayers = r.players.map(p => ({
-        id: p.id, socketId: p.socketId, name: p.name, chips: p.chips,
-        roundBet: p.roundBet, folded: p.folded, status: p.status,
-        isWaiting: p.isWaiting, profit: p.profit, isBot: !!p.isBot
-    }));
+    const publicPlayers = r.players.map(p => {
+        let engP = r.game ? r.game.players.find(x => x.id === p.id) : null;
+        return {
+            id: p.id, socketId: p.socketId, name: p.name, chips: p.chips,
+            roundBet: p.roundBet, folded: p.folded, status: p.status,
+            isWaiting: p.isWaiting, profit: p.profit, isBot: !!p.isBot, isRLBot: !!p.isRLBot,
+            handProfit: engP ? engP.handProfit : undefined,
+            handTxt: (engP && !p.folded) ? engP.txt : undefined
+        };
+    });
 
     const stateData = {
         roomId: roomId,
@@ -501,6 +522,52 @@ io.on('connection', (socket) => {
                         if (!r.adminId) r.adminId = socket.id;
 
                         broadcastLog(roomId, `${finalUsername} 加入了房间。`);
+
+                        // Auto-fill bots if this is the very first player in the room
+                        if (r.players.length === 1) {
+                            const rlBots = BOT_POOL.filter(b => b.isRLBot);
+                            const classicBots = BOT_POOL.filter(b => !b.isRLBot);
+                            const shuffle = (arr) => {
+                                for (let i = arr.length - 1; i > 0; i--) {
+                                    const j = Math.floor(Math.random() * (i + 1));
+                                    [arr[i], arr[j]] = [arr[j], arr[i]];
+                                }
+                                return arr;
+                            };
+                            
+                            shuffle(rlBots);
+                            shuffle(classicBots);
+                            
+                            // Guarantee a mix of 3 RL bots and 2 Classic bots, then shuffle seating order
+                            const selectedBots = shuffle([...rlBots.slice(0, 3), ...classicBots.slice(0, 2)]);
+                            
+                            selectedBots.forEach(botInfo => {
+                                const newBot = {
+                                    socketId: `bot-${botInfo.id}`,
+                                    id: botInfo.id,
+                                    name: botInfo.name + (botInfo.isRLBot ? " [🧠]" : " [💻]"),
+                                    chips: 10000,
+                                    initialChips: 10000,
+                                    dbSyncChips: 10000,
+                                    profit: 0,
+                                    hand: [],
+                                    folded: joinWaiting,
+                                    status: joinWaiting ? '等待下一局' : '',
+                                    allIn: false,
+                                    roundBet: 0,
+                                    totalBet: 0,
+                                    disconnected: false,
+                                    isWaiting: joinWaiting,
+                                    isBot: true,
+                                    isRLBot: botInfo.isRLBot,
+                                    style: botInfo.style,
+                                    timeoutCount: 0
+                                };
+                                r.players.push(newBot);
+                            });
+                            broadcastLog(roomId, `系统已自动邀请 5 名机器人陪练加入房间。`);
+                        }
+
                         broadcastState(roomId);
                     }
                 });
@@ -583,45 +650,62 @@ io.on('connection', (socket) => {
                             return;
                         }
 
-                        broadcastLog(roomId, "10秒后自动开始下一局...");
-                        r.nextHandStartTime = Date.now() + 10000;
+                        broadcastLog(roomId, "请房主手动点击'开始游戏'开启下一局。");
+                        r.nextHandStartTime = null;
+                        broadcastState(roomId);
+
+                        // User disabled auto-starting to allow for review
+                        if (r.nextHandTimer) {
+                            clearTimeout(r.nextHandTimer);
+                            r.nextHandTimer = null;
+                        }
+
+                        /*
                         if (r.nextHandTimer) clearTimeout(r.nextHandTimer);
                         r.nextHandTimer = setTimeout(() => {
-                            r.nextHandStartTime = null;
                             if (!r.game) return;
-                            const currentActiveHumans = r.players.filter(p => !p.disconnected && !p.isBot);
-                            if (currentActiveHumans.length === 0) {
-                                r.game = null;
-                                r.players = r.players.filter(p => !p.disconnected && !p.isBot);
-                                broadcastState(roomId);
-                                io.to(roomId).emit('gameStopped');
-                                return;
-                            }
+                            broadcastLog(roomId, "10秒后自动开始下一局...");
+                            r.nextHandStartTime = Date.now() + 10000;
+                            broadcastState(roomId);
 
-                            r.players = r.players.filter(p => !p.disconnected);
+                            r.nextHandTimer = setTimeout(() => {
+                                r.nextHandStartTime = null;
+                                if (!r.game) return;
+                                const currentActiveHumans = r.players.filter(p => !p.disconnected && !p.isBot);
+                                if (currentActiveHumans.length === 0) {
+                                    r.game = null;
+                                    r.players = r.players.filter(p => !p.disconnected && !p.isBot);
+                                    broadcastState(roomId);
+                                    io.to(roomId).emit('gameStopped');
+                                    return;
+                                }
 
-                            // Synchronize the engine's roster before starting the next hand 
-                            // so that any bots or players who joined late are officially dealt in.
-                            r.game.players = [...r.players];
+                                r.players = r.players.filter(p => !p.disconnected);
 
-                            const rule = ROOMLIST[roomId];
-                            if (r.game.startNextHand(rule.minStake, rule.maxStake)) {
-                                broadcastState(roomId);
-                            } else {
-                                // Sync the 'waiting' stat changes back out to the main players array
-                                r.game.players.forEach(engP => {
-                                    let rp = r.players.find(x => x.id === engP.id);
-                                    if (rp) {
-                                        rp.isWaiting = true;
-                                        rp.status = '等待玩家加入...';
-                                        rp.folded = false;
-                                        rp.hand = [];
-                                    }
-                                });
-                                broadcastLog(roomId, "人数不足，等待新玩家加入...");
-                                broadcastState(roomId);
-                            }
-                        }, 10000);
+                                // Synchronize the engine's roster before starting the next hand
+                                // so that any bots or players who joined late are officially dealt in.
+                                r.game.players = [...r.players];
+
+                                const rule = ROOMLIST[roomId];
+                                if (r.game.startNextHand(rule.minStake, rule.maxStake)) {
+                                    broadcastState(roomId);
+                                } else {
+                                    // Sync the 'waiting' stat changes back out to the main players array
+                                    r.game.players.forEach(engP => {
+                                        let rp = r.players.find(x => x.id === engP.id);
+                                        if (rp) {
+                                            rp.isWaiting = true;
+                                            rp.status = '等待玩家加入...';
+                                            rp.folded = false;
+                                            rp.hand = [];
+                                        }
+                                    });
+                                    broadcastLog(roomId, "人数不足，等待新玩家加入...");
+                                    broadcastState(roomId);
+                                }
+                            }, 10000);
+                        }, 5000);
+                        */
                     }
                 );
             } else {
@@ -701,7 +785,7 @@ io.on('connection', (socket) => {
                     const newBot = {
                         socketId: `bot-${botInfo.id}`,
                         id: botInfo.id,
-                        name: botInfo.name,
+                        name: botInfo.name + (botInfo.isRLBot ? " [🧠]" : " [💻]"),
                         chips: row.chips,
                         initialChips: row.chips,
                         dbSyncChips: row.chips,
@@ -714,6 +798,7 @@ io.on('connection', (socket) => {
                         totalBet: 0,
                         disconnected: false,
                         isBot: true,
+                        isRLBot: botInfo.isRLBot,
                         style: botInfo.style,
                         isWaiting: joinWaiting
                     };
